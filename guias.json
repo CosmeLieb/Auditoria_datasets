@@ -1,0 +1,53 @@
+{
+  "_aviso": "BORRADOR. Los umbrales son provisionales (elegidos por el autor del prototipo, no de la literatura) y las citas hay que completarlas y verificarlas contra los PDF originales antes de usarlas.",
+  "reglas": [
+    {
+      "id": "R1",
+      "indicador": "kappa_medio_pares",
+      "operador": "<",
+      "umbral": 0.4,
+      "gravedad": "media",
+      "mensaje": "El acuerdo medio entre parejas de anotadores es bajo.",
+      "recomendacion": "Revisar las instrucciones de anotacion, hacer una fase piloto y reportar el acuerdo con intervalos de confianza. En tareas subjetivas el desacuerdo puede ser legitimo: documentarlo en lugar de eliminarlo.",
+      "fuente": "Klie et al. (2024), Analyzing Dataset Annotation Quality Management in the Wild",
+      "cita_literal": "PENDIENTE: pegar el pasaje exacto y su seccion",
+      "verificada": false
+    },
+    {
+      "id": "R2",
+      "indicador": "ratio_desbalance_etiquetas",
+      "operador": ">",
+      "umbral": 20,
+      "gravedad": "media",
+      "mensaje": "Hay etiquetas con una frecuencia muy inferior a otras.",
+      "recomendacion": "Documentar la distribucion de etiquetas y advertir a los usuarios del dataset; valorar muestreo o nuevas anotaciones de las clases escasas.",
+      "fuente": "PENDIENTE: elegir guia (p. ej. Data Statements / Datasheets)",
+      "cita_literal": "PENDIENTE",
+      "verificada": false
+    },
+    {
+      "id": "R3",
+      "indicador": "pct_items_una_sola_anotacion",
+      "operador": ">",
+      "umbral": 30,
+      "gravedad": "media",
+      "mensaje": "Muchos items tienen una unica anotacion, por lo que no se puede medir su fiabilidad.",
+      "recomendacion": "Asegurar un numero minimo de anotadores por item, o anotar con varios una submuestra para estimar el acuerdo.",
+      "fuente": "Klie et al. (2024)",
+      "cita_literal": "PENDIENTE",
+      "verificada": false
+    },
+    {
+      "id": "R4",
+      "indicador": "pct_pares_calculables",
+      "operador": "<",
+      "umbral": 50,
+      "gravedad": "baja",
+      "mensaje": "Pocas parejas de anotadores comparten suficientes items para comparar.",
+      "recomendacion": "Publicar las anotaciones individuales con identificador de anotador y diseñar el reparto de items para que haya solapamiento entre anotadores.",
+      "fuente": "PENDIENTE",
+      "cita_literal": "PENDIENTE",
+      "verificada": false
+    }
+  ]
+}
