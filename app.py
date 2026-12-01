@@ -1,6 +1,8 @@
 import pandas as pd
 import streamlit as st
 
+from asesor import MODELO_POR_DEFECTO, cargar_fragmentos, construir_prompt, consultar_gemini, recuperar
+
 from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas
 from grafica import heatmap_kappa
 
@@ -77,3 +79,28 @@ for _, r in resultado[resultado["estado"] == "alerta"].iterrows():
     with st.expander(f"{r['id']} · {r['mensaje']}"):
         st.write(f"**Recomendación:** {r['recomendacion']}")
         st.write(f"**Fuente:** {r['fuente']}" + ("" if r["verificada"] else "  _(sin verificar)_"))
+
+# ---------------------------------------------------------------- 5. Asesor con IA
+st.subheader("Recomendaciones con IA")
+alertas = [r.to_dict() for _, r in resultado[resultado["estado"] == "alerta"].iterrows()]
+fragmentos = recuperar(alertas, cargar_fragmentos())
+with st.expander("Fragmentos de las guías que se enviarán al modelo"):
+    for f in fragmentos:
+        st.markdown(f"**[{f['id']}]** {f['fuente']}  \n{f['texto']}")
+st.caption("Solo se envían los indicadores agregados y los fragmentos de las guías; no se envían los datos.")
+
+if "GEMINI_API_KEY" not in st.secrets:
+    st.info("Falta la clave de Gemini en los 'Secrets' de la app. Las reglas anteriores funcionan sin ella.")
+elif not alertas:
+    st.success("No hay alertas activas, no hace falta pedir recomendaciones.")
+elif st.button("Generar recomendaciones"):
+    prompt = construir_prompt(ind, alertas, fragmentos)
+    with st.spinner("Consultando al modelo…"):
+        texto, error = consultar_gemini(prompt, st.secrets["GEMINI_API_KEY"],
+                                        st.secrets.get("GEMINI_MODEL", MODELO_POR_DEFECTO))
+    if error:
+        st.error(f"No se pudo obtener respuesta: {error}")
+    else:
+        st.markdown(texto)
+    with st.expander("Ver el prompt enviado"):
+        st.code(prompt)

@@ -1,0 +1,45 @@
+{
+  "_aviso": "BORRADOR. Cada fragmento es un RESUMEN PROPIO de lo que se recuerda de la guia, sin verificar contra el PDF. Sustituir 'texto' por el pasaje literal (o un resumen revisado) y poner 'verificada': true.",
+  "fragmentos": [
+    {
+      "id": "F-K1",
+      "fuente": "Klie, Eckart de Castilho y Gurevych (2024), Analyzing Dataset Annotation Quality Management in the Wild",
+      "seccion": "PENDIENTE",
+      "texto": "Medir el acuerdo entre anotadores con una medida corregida por azar (se prefiere el alfa de Krippendorff), indicar intervalos de confianza y disponer de suficientes instancias para que la estimacion sea fiable.",
+      "indicadores": ["kappa_medio_pares", "pct_pares_calculables"],
+      "verificada": false
+    },
+    {
+      "id": "F-K2",
+      "fuente": "Klie et al. (2024)",
+      "seccion": "PENDIENTE",
+      "texto": "Publicar las anotaciones individuales (no solo la etiqueta agregada), con un identificador de anotador, permite analizar el acuerdo y los sesgos de cada persona.",
+      "indicadores": ["pct_pares_calculables", "pct_items_una_sola_anotacion"],
+      "verificada": false
+    },
+    {
+      "id": "F-K3",
+      "fuente": "Klie et al. (2024)",
+      "seccion": "PENDIENTE",
+      "texto": "Preparar el proceso con una fase piloto, formacion de los anotadores y, cuando proceda, pruebas de cualificacion; documentar como se resolvieron los desacuerdos (voto mayoritario, adjudicacion, modelos probabilisticos).",
+      "indicadores": ["kappa_medio_pares"],
+      "verificada": false
+    },
+    {
+      "id": "F-D1",
+      "fuente": "Bender y Friedman (2018), Data Statements for NLP; Diaz et al. (2022), CrowdWorkSheets",
+      "seccion": "PENDIENTE",
+      "texto": "Documentar quien anota (numero, tipo y caracteristicas de los anotadores), con que instrucciones y a traves de que proceso, y describir la distribucion de las etiquetas, para que los usuarios del dataset conozcan sus limitaciones.",
+      "indicadores": ["ratio_desbalance_etiquetas", "pct_pares_calculables"],
+      "verificada": false
+    },
+    {
+      "id": "F-R1",
+      "fuente": "Rottger et al. (2022), Two Contrasting Data Annotation Paradigms for Subjective NLP Tasks",
+      "seccion": "PENDIENTE",
+      "texto": "En tareas subjetivas conviene declarar si el objetivo es describir la diversidad de opiniones (paradigma descriptivo) o aplicar un criterio unico (prescriptivo); el desacuerdo es un defecto solo en el segundo caso.",
+      "indicadores": ["kappa_medio_pares"],
+      "verificada": false
+    }
+  ]
+}
