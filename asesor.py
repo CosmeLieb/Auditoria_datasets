@@ -57,12 +57,36 @@ FRAGMENTOS DE LAS GUIAS:
 """
 
 
-def consultar_gemini(prompt, api_key, modelo=MODELO_POR_DEFECTO):
-    """Llama a la API de Gemini. Devuelve (texto, error)."""
-    try:
-        from google import genai
-        cliente = genai.Client(api_key=api_key)
-        r = cliente.models.generate_content(model=modelo, contents=prompt)
-        return r.text, None
-    except Exception as e:                                   # cuota, clave invalida, modelo inexistente...
-        return None, f"{type(e).__name__}: {e}"
+_TEMPORALES = ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "overloaded", "high demand")
+
+
+def _es_temporal(error):
+    return any(t.lower() in str(error).lower() for t in _TEMPORALES)
+
+
+def _llamar_gemini(prompt, api_key, modelo):
+    from google import genai
+    cliente = genai.Client(api_key=api_key)
+    return cliente.models.generate_content(model=modelo, contents=prompt).text
+
+
+def consultar_gemini(prompt, api_key, modelos=MODELO_POR_DEFECTO, reintentos=3, espera=2.0,
+                     llamar=_llamar_gemini, dormir=None):
+    """Llama a Gemini con reintentos y modelos de respaldo. 'modelos' puede ser un texto con nombres
+    separados por comas o una lista. Devuelve (texto, error)."""
+    import time
+    dormir = dormir or time.sleep
+    if isinstance(modelos, str):
+        modelos = [m.strip() for m in modelos.split(",") if m.strip()]
+    ultimo = None
+    for modelo in modelos:
+        for intento in range(reintentos):
+            try:
+                return llamar(prompt, api_key, modelo), None
+            except Exception as e:
+                ultimo = f"[{modelo}] {type(e).__name__}: {e}"
+                if not _es_temporal(e):
+                    return None, ultimo                 # error no temporal: no tiene sentido reintentar
+                if intento < reintentos - 1:
+                    dormir(espera * (2 ** intento))     # 2 s, 4 s...
+    return None, ultimo
