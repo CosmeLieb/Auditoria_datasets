@@ -109,6 +109,45 @@ def test_multietiqueta_por_anotador():
     assert g.multietiqueta_por_anotador(r2.tabla, r2.etiquetas) == (None, None)
 
 
+def test_no_claras():
+    g = _graficas()
+    from auditoria import indicadores_no_claras
+    r = preparar_tabla(leer_csv(ANA), "id", "rater_id", ["joy", "anger"], "no_clara")
+    d = g.no_claras_por_anotador(r.tabla)
+    assert d.loc["ana", "anotaciones"] == 5 and d.loc["ana", "no claras"] == 1
+    assert abs(d.loc["ana", "% no claras"] - 20) < 1e-9 and d.loc["luis", "no claras"] == 0
+    ind = indicadores_no_claras(r.tabla)
+    assert abs(ind["pct_anotaciones_no_claras"] - 100 / 6) < 1e-9
+    assert abs(ind["pct_items_con_alguna_no_clara"] - 20) < 1e-9          # t5 de 5 ítems
+    assert abs(ind["pct_items_no_claros_por_mayoria"] - 20) < 1e-9        # t5: 1 de 1
+    assert ind["pct_no_claras_del_10pct_anotadores"] == 100 and ind["n_anotadores_sin_no_claras"] == 1
+    sin = preparar_tabla(leer_csv(ANA), "id", "rater_id", ["joy", "anger"])
+    assert g.no_claras_por_anotador(sin.tabla) is None and indicadores_no_claras(sin.tabla) == {}
+
+
+def test_etiquetas_juntas():
+    g = _graficas()
+    r = preparar_tabla(leer_csv(ANA), "id", "rater_id", ["joy", "anger"], "no_clara")
+    veces, coinc = g.etiquetas_juntas(r.tabla, r.etiquetas)
+    assert veces.loc["joy", "anger"] == 1 and veces.loc["joy", "joy"] == 0
+    # joy en 3 anotaciones, anger en 3, juntas en 1  ->  1 / (3 + 3 - 1) = 20 %
+    assert abs(coinc.loc["joy", "anger"] - 20) < 1e-9
+    top = g.parejas_mas_frecuentes(veces, coinc)
+    assert len(top) == 1 and top.loc[0, "veces juntas"] == 1
+
+
+def test_concentracion_trabajo():
+    g = _graficas()
+    r = preparar_tabla(leer_csv(ANA), "id", "rater_id", ["joy", "anger"], "no_clara")
+    d = g.concentracion_trabajo(r.tabla)                 # 2 anotadores < 10 grupos: un grupo por anotador
+    assert d["grupo"].tolist() == ["1.º", "2.º"] and d["anotaciones"].tolist() == [5, 1]
+    assert abs(d["% anotaciones"].sum() - 100) < 1e-9 and d.loc[0, "anotadores"] == "ana"
+    import pandas as pd
+    t = pd.DataFrame({"item": range(81), "anotador": [str(i) for i in range(81)]})
+    d81 = g.concentracion_trabajo(t)
+    assert len(d81) == 10 and d81["personas"].tolist() == [9] + [8] * 9 and d81.loc[0, "grupo"] == "1.º–9.º"
+
+
 if __name__ == "__main__":
     for nombre, f in list(globals().items()):
         if nombre.startswith("test_"):

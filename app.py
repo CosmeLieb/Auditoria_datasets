@@ -5,9 +5,11 @@ import pandas as pd
 import streamlit as st
 
 from asesor import MODELO_POR_DEFECTO, cargar_fragmentos, construir_prompt, consultar_gemini, recuperar
-from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas
-from graficas import (MAX_ETIQUETAS_APILADAS, anotaciones_por_anotador, grafico_anotaciones_por_anotador,
-                      grafico_multietiqueta, multietiqueta_por_anotador)
+from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas, indicadores_no_claras
+from graficas import (MAX_ETIQUETAS_APILADAS, concentracion_trabajo, grafico_concentracion, anotaciones_por_anotador, grafico_anotaciones_por_anotador,
+                      grafico_etiquetas_juntas, grafico_multietiqueta, grafico_no_claras,
+                      etiquetas_juntas, multietiqueta_por_anotador, no_claras_por_anotador,
+                      parejas_mas_frecuentes)
 from ingesta_ui import asistente_ingesta
 
 st.set_page_config(page_title="Auditor de etiquetado (prototipo)", layout="wide")
@@ -35,6 +37,8 @@ def calcular(tabla, etiquetas, excluir):
 
 
 ind, freq = calcular(tabla, tuple(etiquetas), excluir)
+ind_no_claras = indicadores_no_claras(tabla)      # {} si el dataset no tiene la columna «no clara»
+ind = {**ind, **ind_no_claras}                    # se añaden a los demás (aún sin regla)
 
 # ---------------------------------------------------------------- 2. Visualizaciones
 st.header("2. Visualizaciones")
@@ -74,6 +78,18 @@ st.altair_chart(grafico_anotaciones_por_anotador(desglose.loc[top], total.loc[to
 with st.expander("Ver los datos en tabla"):
     st.dataframe(desglose.assign(**{"total anotaciones": total}))
 
+# 2.2 bis Concentración del trabajo
+st.subheader("Concentración del trabajo")
+grupos = concentracion_trabajo(tabla)
+st.caption(f"Los anotadores se ordenan de más a menos anotaciones y se reparten en {len(grupos)} grupos de "
+           "tamaño parecido. Cada barra es la parte de todas las anotaciones que hizo ese grupo; la línea "
+           "discontinua es lo que haría cada grupo si todos hubieran anotado lo mismo. Cuanto más alta es la "
+           "primera barra y más bajas las últimas, más concentrado está el trabajo en pocas personas. "
+           "Cuentan todas las anotaciones, también las «no claras».")
+st.altair_chart(grafico_concentracion(grupos))
+with st.expander("Ver los datos en tabla"):
+    st.dataframe(grupos.round({"% anotaciones": 1}), hide_index=True)
+
 # 2.3 Multietiqueta por anotador (solo si el dataset tiene anotaciones con varias etiquetas)
 matriz, resumen = multietiqueta_por_anotador(tabla, etiquetas)
 if matriz is not None:
@@ -85,13 +101,59 @@ if matriz is not None:
                "esa etiqueta. Una anotación con «joy» y «love» cuenta en las dos columnas. "
                "Las celdas en blanco valen cero.")
     medida = st.radio("Mostrar", ["Número de anotaciones", "% de las anotaciones multietiqueta del anotador"],
-                      horizontal=True, help="El porcentaje permite comparar anotadores que han hecho "
+                      horizontal=True, key="medida_multi", help="El porcentaje permite comparar anotadores que han hecho "
                                             "muchas anotaciones con otros que han hecho pocas.")
     filas = matriz.index[:elegir_cuantos(len(matriz), "Anotadores que se muestran (los que más "
                                          "anotaciones multietiqueta tienen)", "n_multietiqueta")]
     st.altair_chart(grafico_multietiqueta(matriz.loc[filas], resumen, en_porcentaje=medida.startswith("%")))
     with st.expander("Ver los datos en tabla"):
         st.dataframe(resumen.round({"% multietiqueta": 1}).join(matriz))
+
+# 2.4 Anotaciones «no claras» por anotador (solo si existe la columna y alguien la ha marcado)
+datos_nc = no_claras_por_anotador(tabla)
+if datos_nc is not None:
+    st.subheader("Anotaciones «no claras» por anotador")
+    # Cifras resumen (indicadores sin regla: no hay umbrales en la literatura)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Anotaciones «no claras»", f"{ind_no_claras['pct_anotaciones_no_claras']:.2f} %",
+              help="Porcentaje de todas las anotaciones marcadas como «no claras».")
+    c2.metric("Ítems con alguna «no clara»", f"{ind_no_claras['pct_items_con_alguna_no_clara']:.2f} %",
+              help="Ítems en los que al menos un anotador marcó «no clara».")
+    c3.metric("Ítems «no claros» por mayoría", f"{ind_no_claras['pct_items_no_claros_por_mayoria']:.2f} %",
+              help="Ítems en los que más de la mitad de sus anotaciones son «no claras». "
+                   "Un ítem con una sola anotación, y «no clara», cuenta.")
+    c4.metric("Marcas del 10 % de anotadores", f"{ind_no_claras['pct_no_claras_del_10pct_anotadores']:.1f} %",
+              help="Parte de todas las marcas «no claras» que aportan el 10 % de anotadores que más marcan.")
+
+    con_marca = datos_nc[datos_nc["no claras"] > 0]
+    st.caption(f"Cada barra es el porcentaje de las anotaciones de un anotador marcadas como «no claras». "
+               f"Pasa el ratón por encima para ver cuántas anotaciones ha hecho en total y cuántas son "
+               f"«no claras». La línea discontinua es la tasa global. "
+               f"{ind_no_claras['n_anotadores_sin_no_claras']} anotadores no tienen ninguna marca y no aparecen.")
+    filas_nc = con_marca.index[:elegir_cuantos(len(con_marca), "Anotadores que se muestran (los de mayor "
+                                               "porcentaje)", "n_no_claras")]
+    st.altair_chart(grafico_no_claras(con_marca.loc[filas_nc], ind_no_claras["pct_anotaciones_no_claras"]))
+    with st.expander("Ver los datos en tabla"):
+        st.dataframe(datos_nc.round({"% no claras": 2}))
+
+# 2.5 Etiquetas que aparecen juntas (solo si hay anotaciones multietiqueta)
+veces, coincidencia = etiquetas_juntas(tabla, etiquetas)
+if veces is not None:
+    st.subheader("Etiquetas que aparecen juntas")
+    st.caption("Cada casilla cruza dos etiquetas: cuanto más oscura, más a menudo se marcan las dos en la misma "
+               "anotación. El mapa es simétrico (la casilla A-B es igual que la B-A). Las casillas en blanco "
+               "valen cero. Las anotaciones «no claras» no se usan.")
+    medida_j = st.radio("Mostrar", ["Veces juntas", "% de coincidencia"], horizontal=True, key="medida_juntas",
+                        help="% de coincidencia: de las anotaciones que marcan A o B, qué porcentaje marca "
+                             "las dos. Sirve para comparar parejas de etiquetas frecuentes con parejas de "
+                             "etiquetas poco usadas.")
+    en_pct = medida_j.startswith("%")
+    sin_pareja = [e for e in etiquetas if e not in veces.index]
+    if sin_pareja:
+        st.caption("Etiquetas que nunca aparecen junto a otra (no se muestran): " + ", ".join(sin_pareja))
+    st.altair_chart(grafico_etiquetas_juntas(veces, coincidencia, en_porcentaje=en_pct))
+    st.caption("Las 10 parejas más frecuentes según la medida elegida:")
+    st.dataframe(parejas_mas_frecuentes(veces, coincidencia, por="pct" if en_pct else "veces"), hide_index=True)
 
 # ---------------------------------------------------------------- 3. Indicadores y alertas
 st.header("3. Indicadores y alertas")

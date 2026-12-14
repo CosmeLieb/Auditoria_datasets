@@ -8,6 +8,7 @@ Idea clave: una ANOTACIÓN es una fila de la tabla (un anotador etiquetando un �
 aunque esa fila marque varias etiquetas. Las gráficas cuentan anotaciones, no marcas.
 """
 import altair as alt
+import numpy as np
 import pandas as pd
 
 # Más etiquetas que esto y la gráfica apilada sería ilegible: se dibujan barras simples.
@@ -174,3 +175,176 @@ def grafico_multietiqueta(matriz, resumen, en_porcentaje=False):
         )
         .properties(height=max(200, 18 * len(matriz)))
     )
+
+
+# ============================================================================= 3. Anotaciones «no claras» por anotador
+def no_claras_por_anotador(tabla):
+    """Prepara los datos de la gráfica de anotaciones «no claras».
+
+    Devuelve una tabla con una fila por anotador (de mayor a menor porcentaje) y las columnas
+    «anotaciones» (todas las suyas), «no claras» y «% no claras».
+    Devuelve None si el dataset no tiene la columna «no clara» o si nadie la ha marcado.
+    """
+    if "no_clara" not in tabla.columns or not tabla["no_clara"].any():
+        return None
+    datos = pd.DataFrame({
+        "anotaciones": tabla.groupby("anotador").size(),
+        "no claras": tabla.groupby("anotador")["no_clara"].sum().astype(int),
+    })
+    datos["% no claras"] = datos["no claras"] / datos["anotaciones"] * 100
+    return datos.sort_values(["% no claras", "no claras"], ascending=False)
+
+
+def grafico_no_claras(datos, tasa_global):
+    """Barras horizontales con el % de anotaciones «no claras» de cada anotador, más una línea
+    discontinua con la tasa global. Al pasar el ratón se ven sus anotaciones y sus «no claras»."""
+    datos = datos.reset_index()
+    barras = (
+        alt.Chart(datos)
+        .mark_bar(color=PALETA[0])
+        .encode(
+            x=alt.X("% no claras:Q", title="% de sus anotaciones marcadas como «no claras»"),
+            y=alt.Y("anotador:N", sort=list(datos["anotador"]), title="Anotador"),
+            tooltip=[alt.Tooltip("anotador:N", title="Anotador"),
+                     alt.Tooltip("% no claras:Q", title="% no claras", format=".1f"),
+                     alt.Tooltip("no claras:Q", title="Anotaciones «no claras»", format=","),
+                     alt.Tooltip("anotaciones:Q", title="Anotaciones en total", format=",")],
+        )
+    )
+    referencia = pd.DataFrame({"tasa": [tasa_global],
+                               "texto": [f"Tasa global: {tasa_global:.2f} %"]})
+    linea = (alt.Chart(referencia)
+             .mark_rule(strokeDash=[6, 4], strokeWidth=1.5, color="#666666")
+             .encode(x="tasa:Q", tooltip=[alt.Tooltip("texto:N", title="Referencia")]))
+    texto = (alt.Chart(referencia)
+             .mark_text(align="left", dx=4, dy=-6, color="#666666", fontSize=11)
+             .encode(x="tasa:Q", y=alt.value(0), text="texto:N"))
+    return (barras + linea + texto).properties(height=max(200, 18 * len(datos)))
+
+
+# ============================================================================= 6. Etiquetas que aparecen juntas
+def etiquetas_juntas(tabla, etiquetas):
+    """Prepara los datos del mapa de etiquetas que aparecen juntas en una misma anotación.
+
+    Solo se usan las anotaciones válidas (las «no claras» se dejan fuera).
+    Devuelve (veces, coincidencia), o (None, None) si no hay anotaciones multietiqueta:
+      - veces: matriz etiqueta × etiqueta con el número de anotaciones que marcan las dos.
+      - coincidencia: de las anotaciones que marcan A o B, % que marcan las dos
+        (permite comparar con justicia parejas de etiquetas frecuentes y raras).
+    La diagonal (una etiqueta consigo misma) se deja a cero. Las etiquetas que nunca aparecen
+    junto a otra se quitan. Las filas y columnas van de la etiqueta más usada a la menos usada.
+    """
+    validas = tabla[~_es_no_clara(tabla)]
+    marcas = validas[etiquetas].astype(int)
+    veces = marcas.T @ marcas                            # producto de matrices: cuenta las parejas
+    usos = pd.Series([veces.loc[e, e] for e in etiquetas], index=etiquetas)   # la diagonal: usos de cada etiqueta
+    for e in etiquetas:
+        veces.loc[e, e] = 0
+    if veces.values.sum() == 0:
+        return None, None
+
+    con_pareja = [e for e in usos.sort_values(ascending=False).index if veces.loc[e].sum() > 0]
+    veces = veces.loc[con_pareja, con_pareja]
+    u = usos[con_pareja].values
+    coincidencia = veces / (u[:, None] + u[None, :] - veces.values) * 100   # juntas / (A o B)
+    return veces, coincidencia
+
+
+def parejas_mas_frecuentes(veces, coincidencia, n=10, por="veces"):
+    """Tabla con las n parejas de etiquetas más frecuentes (cada pareja una sola vez)."""
+    filas = []
+    etiquetas = list(veces.index)
+    for i, a in enumerate(etiquetas):
+        for b in etiquetas[i + 1:]:
+            if veces.loc[a, b] > 0:
+                filas.append({"etiqueta A": a, "etiqueta B": b, "veces juntas": int(veces.loc[a, b]),
+                              "% coincidencia": round(float(coincidencia.loc[a, b]), 1)})
+    orden = "veces juntas" if por == "veces" else "% coincidencia"
+    return pd.DataFrame(filas).sort_values(orden, ascending=False).head(n).reset_index(drop=True)
+
+
+def grafico_etiquetas_juntas(veces, coincidencia, en_porcentaje=False):
+    """Mapa de calor etiqueta × etiqueta. Es simétrico: la casilla (A, B) es igual que la (B, A)."""
+    matriz = coincidencia if en_porcentaje else veces
+    largo = matriz.rename_axis("fila").reset_index().melt(id_vars="fila", var_name="columna", value_name="valor")
+    largo["veces"] = veces.values.flatten(order="F")      # mismo orden que melt (columna a columna)
+    largo["pct"] = coincidencia.values.flatten(order="F")
+    largo = largo[largo["veces"] > 0]                    # casillas a cero, en blanco
+    orden = list(veces.index)
+    titulo = "% de coincidencia" if en_porcentaje else "Veces juntas"
+    return (
+        alt.Chart(largo)
+        .mark_rect()
+        .encode(
+            x=alt.X("columna:N", sort=orden, title=None, axis=alt.Axis(labelAngle=-45)),
+            y=alt.Y("fila:N", sort=orden, title=None),
+            # Escala de raíz cuadrada (sqrt): si no, unas pocas parejas muy frecuentes dejarían el resto sin color
+            # Escala «inferno» invertida: amarillo claro = pocas veces, casi negro = muchas.
+            # (Para probar el sentido original, negro = pocas, cambiar reverse=True por reverse=False.)
+            color=alt.Color("valor:Q", title=titulo,
+                            scale=alt.Scale(scheme="inferno", reverse=True, type="sqrt")),
+            tooltip=[alt.Tooltip("fila:N", title="Etiqueta A"),
+                     alt.Tooltip("columna:N", title="Etiqueta B"),
+                     alt.Tooltip("veces:Q", title="Veces juntas", format=","),
+                     alt.Tooltip("pct:Q", title="% de coincidencia", format=".1f")],
+        )
+        .properties(height=max(250, 20 * len(orden)))
+    )
+
+
+# ============================================================================= 4. Concentración del trabajo
+def concentracion_trabajo(tabla, n_grupos=10):
+    """Prepara los datos de la gráfica de concentración del trabajo.
+
+    1. Ordena a los anotadores de más a menos anotaciones (cuentan todas, también las «no claras»).
+    2. Los reparte en n_grupos grupos de tamaño parecido (con 81 anotadores: uno de 9 y nueve de 8).
+    3. Calcula qué porcentaje de todas las anotaciones hizo cada grupo.
+    Si hay menos anotadores que grupos, cada anotador es un grupo.
+
+    Devuelve una tabla con una fila por grupo y las columnas «grupo» (p. ej. «1.º–9.º»),
+    «personas», «anotaciones», «% anotaciones» y «anotadores» (sus identificadores).
+    """
+    por_anotador = tabla.groupby("anotador").size().sort_values(ascending=False)
+    n_grupos = min(n_grupos, len(por_anotador))
+    total = por_anotador.sum()
+    filas = []
+    for posiciones in np.array_split(np.arange(len(por_anotador)), n_grupos):
+        primero, ultimo = posiciones[0] + 1, posiciones[-1] + 1       # puestos en el ranking (desde 1)
+        grupo = por_anotador.iloc[posiciones]
+        filas.append({
+            "grupo": f"{primero}.º" if primero == ultimo else f"{primero}.º–{ultimo}.º",
+            "personas": len(grupo),
+            "anotaciones": int(grupo.sum()),
+            "% anotaciones": grupo.sum() / total * 100,
+            "anotadores": ", ".join(map(str, grupo.index)),
+        })
+    return pd.DataFrame(filas)
+
+
+def grafico_concentracion(datos):
+    """Barras verticales: una por grupo, del más activo al menos activo. La línea discontinua marca
+    el porcentaje que haría cada grupo si todos los anotadores hubieran anotado lo mismo."""
+    reparto_igual = 100 / len(datos)
+    barras = (
+        alt.Chart(datos)
+        .mark_bar(color=PALETA[0])
+        .encode(
+            x=alt.X("grupo:N", sort=list(datos["grupo"]), axis=alt.Axis(labelAngle=-45),
+                    title="Grupo de anotadores (puesto en el ranking, del más activo al menos activo)"),
+            y=alt.Y("% anotaciones:Q", title="% de todas las anotaciones"),
+            tooltip=[alt.Tooltip("grupo:N", title="Puestos"),
+                     alt.Tooltip("personas:Q", title="Personas en el grupo"),
+                     alt.Tooltip("anotaciones:Q", title="Anotaciones del grupo", format=","),
+                     alt.Tooltip("% anotaciones:Q", title="% de todas las anotaciones", format=".1f"),
+                     alt.Tooltip("anotadores:N", title="Anotadores")],
+        )
+    )
+    referencia = pd.DataFrame({"valor": [reparto_igual],
+                               "texto": [f"Reparto igualitario: {reparto_igual:.0f} % por grupo"]})
+    linea = (alt.Chart(referencia)
+             .mark_rule(strokeDash=[6, 4], strokeWidth=1.5, color="#666666")
+             .encode(y="valor:Q", tooltip=[alt.Tooltip("texto:N", title="Referencia")]))
+    texto = (alt.Chart(referencia)
+             .mark_text(align="left", dy=-6, color="#666666", fontSize=11)
+             .encode(y="valor:Q", x=alt.value(4), text="texto:N"))      # 4 píxeles desde la izquierda
+    return (barras + linea + texto).properties(height=320)
