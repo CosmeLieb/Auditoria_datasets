@@ -1,9 +1,10 @@
-"""Logica de la auditoria, separada de la interfaz para poder probarla sin Streamlit."""
+"""Lógica de la auditoría, separada de la interfaz para poder probarla sin Streamlit.
+
+Versión 4: se ha retirado el kappa de Cohen por pares (y sus indicadores
+pct_pares_calculables y kappa_medio_pares). Quedan tres indicadores simples.
+"""
 import json
 import operator
-import numpy as np
-import pandas as pd
-from kappa_multietiqueta import kappa_pares_macro
 
 OPERADORES = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le}
 
@@ -13,25 +14,32 @@ def cargar_guias(ruta="guias.json"):
         return json.load(f)
 
 
-def calcular_indicadores(df, col_item, col_anot, etiquetas, min_compartidos=30, max_anotadores=40):
-    """Devuelve (dict de indicadores, K, N, frecuencias). Un indicador no calculable vale None."""
+def calcular_indicadores(tabla, etiquetas, excluir_no_claras=True):
+    """Calcula los indicadores a partir de la tabla común (item | anotador | (no_clara) | etiquetas 0/1).
+
+    Si excluir_no_claras es True y existe la columna «no_clara», las anotaciones marcadas como
+    no claras no cuentan: no aportan ninguna etiqueta, así que no se consideran anotaciones válidas.
+
+    Devuelve (dict de indicadores, frecuencia de cada etiqueta). Un indicador no calculable vale None.
+    """
+    if excluir_no_claras and "no_clara" in tabla.columns:
+        tabla = tabla[~tabla["no_clara"]]
+
     ind = {}
-    por_item = df.groupby(col_item).size()
+    if tabla.empty:                       # p. ej., todas las anotaciones eran «no claras»
+        return {"pct_items_una_sola_anotacion": None, "anotaciones_por_item_media": None,
+                "ratio_desbalance_etiquetas": None}, None
+
+    # Cuántas anotaciones tiene cada ítem
+    por_item = tabla.groupby("item").size()
     ind["pct_items_una_sola_anotacion"] = float((por_item == 1).mean() * 100)
     ind["anotaciones_por_item_media"] = float(por_item.mean())
 
-    freq = df[etiquetas].mean().sort_values(ascending=False)          # prevalencia de cada etiqueta
-    pos = freq[freq > 0]
+    # Proporción de anotaciones que marcan cada etiqueta, de mayor a menor
+    freq = tabla[etiquetas].mean().sort_values(ascending=False)
+    pos = freq[freq > 0]                  # las etiquetas que nadie usa no entran en el cociente
     ind["ratio_desbalance_etiquetas"] = float(pos.iloc[0] / pos.iloc[-1]) if len(pos) > 1 else None
-
-    # Solo los anotadores con mas items, para acotar el coste (cuadratico) y la legibilidad
-    top = df[col_anot].value_counts().head(max_anotadores).index
-    K, N = kappa_pares_macro(df[df[col_anot].isin(top)], etiquetas, col_item, col_anot, min_compartidos)
-    tri = np.triu_indices(len(K), 1)
-    valores = K.values[tri]
-    ind["pct_pares_calculables"] = float(np.mean(~np.isnan(valores)) * 100) if len(valores) else None
-    ind["kappa_medio_pares"] = float(np.nanmean(valores)) if np.any(~np.isnan(valores)) else None
-    return ind, K, N, freq
+    return ind, freq
 
 
 def evaluar_reglas(indicadores, reglas):

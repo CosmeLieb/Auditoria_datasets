@@ -1,65 +1,66 @@
+"""Página principal del auditor (versión 4). Las secciones se ejecutan de arriba abajo:
+1. Carga de los datos  ->  2. Distribución de etiquetas  ->  3. Indicadores y alertas  ->  4. Asesor con IA
+"""
 import pandas as pd
 import streamlit as st
 
 from asesor import MODELO_POR_DEFECTO, cargar_fragmentos, construir_prompt, consultar_gemini, recuperar
 from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas
-from grafica import heatmap_kappa
 from ingesta_ui import asistente_ingesta
 
 st.set_page_config(page_title="Auditor de etiquetado (prototipo)", layout="wide")
 st.title("Auditor de calidad del etiquetado manual")
 st.caption("Prototipo experimental de un TFM. Los umbrales y las guías son provisionales.")
 
-# ---------------------------------------------------------------- 1. Entrada y normalización
-resultado_ingesta = asistente_ingesta()
-if resultado_ingesta is None:
-    st.stop()
+# ---------------------------------------------------------------- 1. Carga de los datos
+resultado_carga = asistente_ingesta()
+if resultado_carga is None:
+    st.stop()                    # hasta que los datos no estén listos, no se muestra nada más
 
-df, etiquetas = resultado_ingesta.tabla, resultado_ingesta.etiquetas
-col_item, col_anot = "item", "anotador"
+tabla, etiquetas = resultado_carga.tabla, resultado_carga.etiquetas
 
-st.sidebar.header("Parámetros")
-min_comp = st.sidebar.slider("Mínimo de ítems compartidos por pareja", 10, 100, 30)
-max_anot = st.sidebar.slider("Máx. anotadores en el mapa de calor", 10, 40, 30)
+excluir = False
+if resultado_carga.tiene_no_clara:
+    excluir = st.checkbox("Excluir de los indicadores las anotaciones marcadas como «no claras»", value=True,
+                          help="Esas anotaciones no aportan ninguna etiqueta. Si se excluyen, un ítem con una "
+                               "anotación válida y otra «no clara» cuenta como ítem con una sola anotación.")
 
 
 @st.cache_data(show_spinner="Calculando indicadores…")
-def calcular(df, col_item, col_anot, etiquetas, min_comp, max_anot):
-    return calcular_indicadores(df, col_item, col_anot, list(etiquetas), min_comp, max_anot)
+def calcular(tabla, etiquetas, excluir):
+    return calcular_indicadores(tabla, list(etiquetas), excluir)
 
 
-if df is not None:
-    ind, K, N, freq = calcular(df, col_item, col_anot, tuple(etiquetas), min_comp, max_anot)
-else:                                    # etiqueta agregada: solo hay distribución
-    agr = resultado_ingesta.agregada
-    freq = agr[etiquetas].mean().sort_values(ascending=False)
-    pos = freq[freq > 0]
-    ind = {"ratio_desbalance_etiquetas": float(pos.iloc[0] / pos.iloc[-1]) if len(pos) > 1 else None}
-    K = N = None
+ind, freq = calcular(tabla, tuple(etiquetas), excluir)
 
-# ---------------------------------------------------------------- 2. Gráficas
-st.subheader("Distribución de etiquetas")
-st.bar_chart(freq.rename("proporción de anotaciones"))
+# ---------------------------------------------------------------- 2. Distribución de etiquetas
+st.header("2. Distribución de etiquetas")
+if freq is None:
+    st.warning("No quedan anotaciones válidas para calcular la distribución.")
+else:
+    st.caption("Proporción de anotaciones que marcan cada etiqueta (una anotación puede marcar varias).")
+    st.bar_chart(freq.rename("proporción de anotaciones"))
 
-if K is not None:
-    st.subheader("Acuerdo entre anotadores (κ de Cohen por pares, media entre etiquetas)")
-    st.pyplot(heatmap_kappa(K, N, min_compartidos=min_comp))
-
-# ---------------------------------------------------------------- 4. Alertas y recomendaciones
-st.subheader("Indicadores y alertas")
+# ---------------------------------------------------------------- 3. Indicadores y alertas
+st.header("3. Indicadores y alertas")
 guias = cargar_guias()
 st.caption(guias["_aviso"])
 resultado = pd.DataFrame(evaluar_reglas(ind, guias["reglas"]))
-resumen = resultado[["id", "indicador", "valor", "operador", "umbral", "estado", "gravedad"]]
-st.dataframe(resumen, use_container_width=True, hide_index=True)
+st.dataframe(resultado[["id", "indicador", "valor", "operador", "umbral", "estado", "gravedad"]], hide_index=True)
+
+# Indicadores calculados que todavía no tienen una regla asociada
+sin_regla = {k: v for k, v in ind.items() if k not in set(resultado["indicador"])}
+if sin_regla:
+    st.caption("Otros indicadores (sin regla): " +
+               ", ".join(f"{k} = {'—' if v is None else round(v, 2)}" for k, v in sin_regla.items()))
 
 for _, r in resultado[resultado["estado"] == "alerta"].iterrows():
     with st.expander(f"{r['id']} · {r['mensaje']}"):
         st.write(f"**Recomendación:** {r['recomendacion']}")
         st.write(f"**Fuente:** {r['fuente']}" + ("" if r["verificada"] else "  _(sin verificar)_"))
 
-# ---------------------------------------------------------------- 5. Asesor con IA
-st.subheader("Recomendaciones con IA")
+# ---------------------------------------------------------------- 4. Asesor con IA
+st.header("4. Recomendaciones con IA")
 alertas = [r.to_dict() for _, r in resultado[resultado["estado"] == "alerta"].iterrows()]
 fragmentos = recuperar(alertas, cargar_fragmentos())
 with st.expander("Fragmentos de las guías que se enviarán al modelo"):
