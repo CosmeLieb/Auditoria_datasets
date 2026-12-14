@@ -19,6 +19,7 @@ Pruebas: `python test_carga.py`.
 | `ingesta_ui.py` | Subida del CSV y selectores de columnas |
 | `carga_csv.py` | Lectura y comprobación del formato (sin Streamlit) |
 | `auditoria.py` | Indicadores y evaluación de reglas |
+| `graficas.py` | Preparación de datos y dibujo de las gráficas (Altair) |
 | `asesor.py` | Recuperación de fragmentos y llamada a Gemini |
 | `guias.json` | Reglas (R2, R3) |
 | `base_conocimiento.json` | Fragmentos de guías |

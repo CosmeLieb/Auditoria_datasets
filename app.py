@@ -6,6 +6,7 @@ import streamlit as st
 
 from asesor import MODELO_POR_DEFECTO, cargar_fragmentos, construir_prompt, consultar_gemini, recuperar
 from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas
+from graficas import MAX_ETIQUETAS_APILADAS, anotaciones_por_anotador, grafico_anotaciones_por_anotador
 from ingesta_ui import asistente_ingesta
 
 st.set_page_config(page_title="Auditor de etiquetado (prototipo)", layout="wide")
@@ -33,13 +34,40 @@ def calcular(tabla, etiquetas, excluir):
 
 ind, freq = calcular(tabla, tuple(etiquetas), excluir)
 
-# ---------------------------------------------------------------- 2. Distribución de etiquetas
-st.header("2. Distribución de etiquetas")
+# ---------------------------------------------------------------- 2. Visualizaciones
+st.header("2. Visualizaciones")
+
+# 2.1 Distribución de etiquetas
+st.subheader("Distribución de etiquetas")
 if freq is None:
     st.warning("No quedan anotaciones válidas para calcular la distribución.")
 else:
     st.caption("Proporción de anotaciones que marcan cada etiqueta (una anotación puede marcar varias).")
     st.bar_chart(freq.rename("proporción de anotaciones"))
+
+# 2.2 Anotaciones por anotador
+st.subheader("Anotaciones por anotador")
+desglose, total, apilada = anotaciones_por_anotador(tabla, etiquetas, excluir)
+if total.empty:
+    st.warning("No quedan anotaciones válidas para esta gráfica.")
+else:
+    if apilada:
+        st.caption("Cada barra es un anotador y cada color, una etiqueta. Como una anotación puede marcar "
+                   "varias etiquetas, la longitud de la barra es el número de marcas; el número de "
+                   "anotaciones aparece al pasar el ratón y en la tabla.")
+    else:
+        st.caption(f"Hay {len(etiquetas)} etiquetas (más de {MAX_ETIQUETAS_APILADAS}), así que no se desglosa "
+                   "por etiqueta: cada barra es el número de anotaciones de un anotador.")
+
+    # Con muchos anotadores la gráfica sería muy alta: se deja elegir cuántos mostrar
+    n_mostrar = len(total)
+    if len(total) > 30:
+        n_mostrar = st.slider("Anotadores que se muestran (los que más anotaciones tienen)",
+                              10, len(total), 30)
+    top = total.index[:n_mostrar]
+    st.altair_chart(grafico_anotaciones_por_anotador(desglose.loc[top], total.loc[top], apilada))
+    with st.expander("Ver los datos en tabla"):
+        st.dataframe(desglose.assign(**{"total anotaciones": total}))
 
 # ---------------------------------------------------------------- 3. Indicadores y alertas
 st.header("3. Indicadores y alertas")

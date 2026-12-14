@@ -62,6 +62,23 @@ def test_errores():
     assert _falla(BUENO, col_item="id", col_anot="rater_id", etiquetas=[])          # sin etiquetas
 
 
+def test_anotaciones_por_anotador():
+    import sys, types
+    sys.modules.setdefault("altair", types.ModuleType("altair"))   # Altair solo hace falta para dibujar
+    from graficas import anotaciones_por_anotador
+    r = preparar_tabla(leer_csv(BUENO), "id", "rater_id", ["joy", "anger"], "example_very_unclear")
+    d, total, apilada = anotaciones_por_anotador(r.tabla, r.etiquetas, excluir_no_claras=False)
+    assert apilada and list(d.columns) == ["joy", "anger", "(no clara)"]   # «(sin etiqueta)» vale 0: no sale
+    assert d.loc["1"].tolist() == [1, 0, 1] and total.to_dict() == {"1": 2, "2": 2, "3": 1}
+    d2, total2, _ = anotaciones_por_anotador(r.tabla, r.etiquetas, excluir_no_claras=True)
+    assert "(no clara)" not in d2.columns and total2["1"] == 1
+    # Con más de 9 etiquetas no se desglosa
+    import pandas as pd
+    t = pd.DataFrame({"item": ["a"], "anotador": ["1"], **{f"e{i}": [1] for i in range(10)}})
+    d3, _, apilada3 = anotaciones_por_anotador(t, [f"e{i}" for i in range(10)])
+    assert not apilada3 and list(d3.columns) == ["anotaciones"]
+
+
 if __name__ == "__main__":
     for nombre, f in list(globals().items()):
         if nombre.startswith("test_"):
