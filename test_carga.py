@@ -62,21 +62,51 @@ def test_errores():
     assert _falla(BUENO, col_item="id", col_anot="rater_id", etiquetas=[])          # sin etiquetas
 
 
-def test_anotaciones_por_anotador():
+# El ejemplo de «Ana»: 5 anotaciones, una multietiqueta y una «no clara»
+ANA = b"""id,rater_id,no_clara,joy,anger
+t1,ana,False,1,0
+t2,ana,False,1,0
+t3,ana,False,0,1
+t4,ana,False,1,1
+t5,ana,True,0,0
+t1,luis,False,0,1
+"""
+
+
+def _graficas():
     import sys, types
     sys.modules.setdefault("altair", types.ModuleType("altair"))   # Altair solo hace falta para dibujar
-    from graficas import anotaciones_por_anotador
-    r = preparar_tabla(leer_csv(BUENO), "id", "rater_id", ["joy", "anger"], "example_very_unclear")
-    d, total, apilada = anotaciones_por_anotador(r.tabla, r.etiquetas, excluir_no_claras=False)
-    assert apilada and list(d.columns) == ["joy", "anger", "(no clara)"]   # «(sin etiqueta)» vale 0: no sale
-    assert d.loc["1"].tolist() == [1, 0, 1] and total.to_dict() == {"1": 2, "2": 2, "3": 1}
-    d2, total2, _ = anotaciones_por_anotador(r.tabla, r.etiquetas, excluir_no_claras=True)
-    assert "(no clara)" not in d2.columns and total2["1"] == 1
-    # Con más de 9 etiquetas no se desglosa
+    import graficas
+    return graficas
+
+
+def test_anotaciones_por_anotador():
+    g = _graficas()
+    r = preparar_tabla(leer_csv(ANA), "id", "rater_id", ["joy", "anger"], "no_clara")
+    d, total, apilada = g.anotaciones_por_anotador(r.tabla, r.etiquetas)
+    assert apilada and list(d.columns) == ["joy", "anger", g.VARIAS, g.NO_CLARA]
+    assert d.loc["ana"].tolist() == [2, 1, 1, 1]          # solo joy, solo anger, varias, no clara
+    assert d.sum(axis=1).equals(total.loc[d.index])         # la barra mide el número de anotaciones
+    assert total["ana"] == 5 and total["luis"] == 1
+    # Con más de 9 etiquetas no se desglosa, pero se cuentan igual
     import pandas as pd
-    t = pd.DataFrame({"item": ["a"], "anotador": ["1"], **{f"e{i}": [1] for i in range(10)}})
-    d3, _, apilada3 = anotaciones_por_anotador(t, [f"e{i}" for i in range(10)])
-    assert not apilada3 and list(d3.columns) == ["anotaciones"]
+    t = pd.DataFrame({"item": ["a", "b"], "anotador": ["1", "1"], **{f"e{i}": [1, 0] for i in range(10)}})
+    d3, total3, apilada3 = g.anotaciones_por_anotador(t, [f"e{i}" for i in range(10)])
+    assert not apilada3 and list(d3.columns) == ["anotaciones"] and total3["1"] == 2
+
+
+def test_multietiqueta_por_anotador():
+    g = _graficas()
+    r = preparar_tabla(leer_csv(ANA), "id", "rater_id", ["joy", "anger"], "no_clara")
+    matriz, resumen = g.multietiqueta_por_anotador(r.tabla, r.etiquetas)
+    assert list(matriz.index) == ["ana"]                    # luis no ha hecho ninguna
+    assert matriz.loc["ana"].to_dict() == {"joy": 1, "anger": 1}
+    assert resumen.loc["ana", "multietiqueta"] == 1 and resumen.loc["ana", "anotaciones"] == 5
+    assert resumen.loc["luis", "multietiqueta"] == 0
+    # Sin ninguna anotación multietiqueta, no hay gráfica
+    r2 = preparar_tabla(leer_csv(ANA.replace(b"t4,ana,False,1,1", b"t4,ana,False,1,0")),
+                        "id", "rater_id", ["joy", "anger"], "no_clara")
+    assert g.multietiqueta_por_anotador(r2.tabla, r2.etiquetas) == (None, None)
 
 
 if __name__ == "__main__":

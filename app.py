@@ -1,12 +1,13 @@
 """Página principal del auditor (versión 4). Las secciones se ejecutan de arriba abajo:
-1. Carga de los datos  ->  2. Distribución de etiquetas  ->  3. Indicadores y alertas  ->  4. Asesor con IA
+1. Carga de los datos  ->  2. Visualizaciones  ->  3. Indicadores y alertas  ->  4. Asesor con IA
 """
 import pandas as pd
 import streamlit as st
 
 from asesor import MODELO_POR_DEFECTO, cargar_fragmentos, construir_prompt, consultar_gemini, recuperar
 from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas
-from graficas import MAX_ETIQUETAS_APILADAS, anotaciones_por_anotador, grafico_anotaciones_por_anotador
+from graficas import (MAX_ETIQUETAS_APILADAS, anotaciones_por_anotador, grafico_anotaciones_por_anotador,
+                      grafico_multietiqueta, multietiqueta_por_anotador)
 from ingesta_ui import asistente_ingesta
 
 st.set_page_config(page_title="Auditor de etiquetado (prototipo)", layout="wide")
@@ -24,7 +25,8 @@ excluir = False
 if resultado_carga.tiene_no_clara:
     excluir = st.checkbox("Excluir de los indicadores las anotaciones marcadas como «no claras»", value=True,
                           help="Esas anotaciones no aportan ninguna etiqueta. Si se excluyen, un ítem con una "
-                               "anotación válida y otra «no clara» cuenta como ítem con una sola anotación.")
+                               "anotación válida y otra «no clara» cuenta como ítem con una sola anotación. "
+                               "No afecta a las gráficas de anotaciones por anotador.")
 
 
 @st.cache_data(show_spinner="Calculando indicadores…")
@@ -47,27 +49,49 @@ else:
 
 # 2.2 Anotaciones por anotador
 st.subheader("Anotaciones por anotador")
-desglose, total, apilada = anotaciones_por_anotador(tabla, etiquetas, excluir)
-if total.empty:
-    st.warning("No quedan anotaciones válidas para esta gráfica.")
+st.caption("Cuenta todas las anotaciones, también las «no claras» (la casilla de arriba solo afecta a los "
+           "indicadores). Cada anotación se cuenta una sola vez, aunque marque varias etiquetas.")
+desglose, total, apilada = anotaciones_por_anotador(tabla, etiquetas)
+if apilada:
+    st.caption("Cada barra es un anotador. Cada color de etiqueta reúne las anotaciones que marcan SOLO esa "
+               "etiqueta; las que marcan dos o más van a «(varias etiquetas)» (su detalle, en la gráfica "
+               "siguiente).")
 else:
-    if apilada:
-        st.caption("Cada barra es un anotador y cada color, una etiqueta. Como una anotación puede marcar "
-                   "varias etiquetas, la longitud de la barra es el número de marcas; el número de "
-                   "anotaciones aparece al pasar el ratón y en la tabla.")
-    else:
-        st.caption(f"Hay {len(etiquetas)} etiquetas (más de {MAX_ETIQUETAS_APILADAS}), así que no se desglosa "
-                   "por etiqueta: cada barra es el número de anotaciones de un anotador.")
+    st.caption(f"Hay {len(etiquetas)} etiquetas (más de {MAX_ETIQUETAS_APILADAS}), así que no se desglosa "
+               "por etiqueta: cada barra es el número de anotaciones de un anotador.")
 
-    # Con muchos anotadores la gráfica sería muy alta: se deja elegir cuántos mostrar
-    n_mostrar = len(total)
-    if len(total) > 30:
-        n_mostrar = st.slider("Anotadores que se muestran (los que más anotaciones tienen)",
-                              10, len(total), 30)
-    top = total.index[:n_mostrar]
-    st.altair_chart(grafico_anotaciones_por_anotador(desglose.loc[top], total.loc[top], apilada))
+
+def elegir_cuantos(n_total, texto, clave):
+    """Con muchos anotadores la gráfica sería muy alta: se deja elegir cuántos mostrar."""
+    if n_total <= 30:
+        return n_total
+    return st.slider(texto, 10, n_total, 30, key=clave)
+
+
+top = total.index[:elegir_cuantos(len(total), "Anotadores que se muestran (los que más anotaciones tienen)",
+                                  "n_anotaciones")]
+st.altair_chart(grafico_anotaciones_por_anotador(desglose.loc[top], total.loc[top], apilada))
+with st.expander("Ver los datos en tabla"):
+    st.dataframe(desglose.assign(**{"total anotaciones": total}))
+
+# 2.3 Multietiqueta por anotador (solo si el dataset tiene anotaciones con varias etiquetas)
+matriz, resumen = multietiqueta_por_anotador(tabla, etiquetas)
+if matriz is not None:
+    st.subheader("Anotaciones multietiqueta por anotador")
+    con_multi = int((resumen["multietiqueta"] > 0).sum())
+    st.caption(f"{con_multi} de {len(resumen)} anotadores han hecho al menos una anotación con dos o más "
+               "etiquetas. Cada fila es uno de ellos (de más a menos anotaciones multietiqueta) y cada "
+               "columna, una etiqueta. El color indica en cuántas de sus anotaciones multietiqueta aparece "
+               "esa etiqueta. Una anotación con «joy» y «love» cuenta en las dos columnas. "
+               "Las celdas en blanco valen cero.")
+    medida = st.radio("Mostrar", ["Número de anotaciones", "% de las anotaciones multietiqueta del anotador"],
+                      horizontal=True, help="El porcentaje permite comparar anotadores que han hecho "
+                                            "muchas anotaciones con otros que han hecho pocas.")
+    filas = matriz.index[:elegir_cuantos(len(matriz), "Anotadores que se muestran (los que más "
+                                         "anotaciones multietiqueta tienen)", "n_multietiqueta")]
+    st.altair_chart(grafico_multietiqueta(matriz.loc[filas], resumen, en_porcentaje=medida.startswith("%")))
     with st.expander("Ver los datos en tabla"):
-        st.dataframe(desglose.assign(**{"total anotaciones": total}))
+        st.dataframe(resumen.round({"% multietiqueta": 1}).join(matriz))
 
 # ---------------------------------------------------------------- 3. Indicadores y alertas
 st.header("3. Indicadores y alertas")
