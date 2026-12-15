@@ -348,3 +348,28 @@ def grafico_concentracion(datos):
              .mark_text(align="left", dy=-6, color="#666666", fontSize=11)
              .encode(y="valor:Q", x=alt.value(4), text="texto:N"))      # 4 píxeles desde la izquierda
     return (barras + linea + texto).properties(height=320)
+
+
+# ============================================================================= Alfa de Krippendorff por etiqueta
+def grafico_alfa_por_etiqueta(tabla_alfas):
+    """Barras horizontales: el alfa de cada etiqueta, de mayor a menor, con dos líneas
+    discontinuas en los umbrales de Krippendorff (0,667 y 0,800).
+    Las etiquetas con alfa no calculable (None) no se dibujan."""
+    datos = tabla_alfas.dropna(subset=["alfa"]).sort_values("alfa", ascending=False)
+    barras = (
+        alt.Chart(datos)
+        .mark_bar(color=PALETA[0])
+        .encode(
+            x=alt.X("alfa:Q", title="Alfa de Krippendorff (nominal, etiqueta presente / ausente)"),
+            y=alt.Y("etiqueta:N", sort=list(datos["etiqueta"]), title="Etiqueta"),
+            tooltip=[alt.Tooltip("etiqueta:N", title="Etiqueta"),
+                     alt.Tooltip("alfa:Q", title="Alfa", format=".3f"),
+                     alt.Tooltip("veces marcada:Q", title="Veces marcada", format=",")],
+        )
+    )
+    umbrales = pd.DataFrame({"valor": [0.667, 0.800],
+                             "texto": ["0,667: conclusiones provisionales", "0,800: fiabilidad aceptable"]})
+    lineas = (alt.Chart(umbrales)
+              .mark_rule(strokeDash=[6, 4], strokeWidth=1.5, color="#666666")
+              .encode(x="valor:Q", tooltip=[alt.Tooltip("texto:N", title="Umbral")]))
+    return (barras + lineas).properties(height=max(200, 18 * len(datos)))

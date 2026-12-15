@@ -175,3 +175,45 @@ def preparar_tabla(df, col_item, col_anot, etiquetas, col_no_clara=None):
         resumen["Anotaciones sin ninguna etiqueta"] = int(sin_etiqueta.sum())
 
     return Resultado(tabla=tabla, etiquetas=etiquetas, tiene_no_clara=bool(col_no_clara), resumen=resumen)
+
+
+# ----------------------------------------------------------------------------- 4. Formato de una sola columna
+MAX_CATEGORIAS = 50                 # más categorías suele indicar que se ha elegido una columna equivocada
+SEPARADORES = (";", "|", ",")       # si aparecen, probablemente hay varias etiquetas en una celda
+
+
+def preparar_tabla_una_columna(df, col_item, col_anot, col_etiqueta, col_no_clara=None):
+    """Formato «una sola columna con la etiqueta de cada anotación» (escala nominal).
+
+    La columna se convierte en una columna 0/1 por categoría y después se aplican las mismas
+    comprobaciones que al formato de columnas 0/1. Así el resto de la herramienta no cambia.
+    Una celda vacía queda como una anotación sin ninguna etiqueta.
+    """
+    if col_etiqueta is None or col_etiqueta not in df.columns:
+        raise ErrorCarga("Indica qué columna contiene la etiqueta de cada anotación.")
+    if col_etiqueta in (col_item, col_anot, col_no_clara):
+        raise ErrorCarga("La columna de la etiqueta no puede ser la misma que la del ítem, el anotador "
+                         "o la marca «no clara».")
+
+    valores = df[col_etiqueta].str.strip()
+    con_separador = valores[valores.str.contains("|".join("\\" + s for s in SEPARADORES))]
+    if not con_separador.empty:
+        raise ErrorCarga(f"Algunas celdas de «{col_etiqueta}» parecen tener varias etiquetas (por ejemplo, "
+                         f"«{con_separador.iloc[0]}»). Este formato admite una sola etiqueta por anotación: "
+                         "para varias, usa una columna 0/1 por etiqueta.")
+
+    categorias = sorted(v for v in valores.unique() if v != "")
+    if not categorias:
+        raise ErrorCarga(f"La columna «{col_etiqueta}» está vacía.")
+    if len(categorias) > MAX_CATEGORIAS:
+        raise ErrorCarga(f"La columna «{col_etiqueta}» tiene {len(categorias)} valores distintos (el máximo es "
+                         f"{MAX_CATEGORIAS}). ¿Seguro que es la columna de las etiquetas?")
+    reservados = {"item", "anotador", "no_clara", col_item, col_anot, col_no_clara}
+    if reservados & set(categorias):
+        raise ErrorCarga(f"Hay etiquetas con nombres reservados por la herramienta: {sorted(reservados & set(categorias))}.")
+
+    # Una columna «0»/«1» por categoría, como en el formato de columnas 0/1
+    nuevo = df[[col_item, col_anot] + ([col_no_clara] if col_no_clara else [])].copy()
+    for c in categorias:
+        nuevo[c] = (valores == c).map({True: "1", False: "0"})
+    return preparar_tabla(nuevo, col_item, col_anot, categorias, col_no_clara)

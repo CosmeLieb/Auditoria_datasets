@@ -5,13 +5,18 @@ Toda la comprobación de los datos la hace carga_csv.py.
 """
 import streamlit as st
 
-from carga_csv import ErrorCarga, leer_csv, preparar_tabla, sugerir_columnas
+from carga_csv import ErrorCarga, leer_csv, preparar_tabla, preparar_tabla_una_columna, sugerir_columnas
 
 FORMATO = """**Formato que se acepta**
 - Archivo **CSV** separado por **comas** y en **UTF-8**.
 - **Una fila por anotación** (un anotador etiquetando un ítem).
 - Una columna con el identificador del **ítem** y otra con el del **anotador**.
-- Una columna por **etiqueta**, con valores **0 o 1**.
+- Las etiquetas, de una de estas dos formas:
+    - **una columna por etiqueta**, con valores **0 o 1** (admite varias etiquetas por anotación);
+    - **una sola columna** con la etiqueta de cada anotación (una etiqueta por anotación).
+- **Tipo de datos aceptado:** solo **categorías sin orden** (escala nominal), por ejemplo emociones o
+  «positivo / negativo / neutro». De momento no se aceptan escalas ordenadas (1–5, bajo/medio/alto)
+  ni valores numéricos continuos.
 - *Opcional:* una columna que indique si la anotación se marcó como **no clara** (True/False, 1/0 o sí/no).
 - Las demás columnas (texto, autor, fecha…) se ignoran."""
 
@@ -74,15 +79,30 @@ def asistente_ingesta(ruta_muestra="ejemplos/goemotions_muestra.csv"):
 
     usadas = {col_item, col_anot, col_no_clara}
     disponibles = [c for c in cols if c not in usadas]
-    etiquetas = st.multiselect("Columnas de **etiquetas** (0/1)", disponibles,
-                               default=[c for c in sug["etiquetas"] if c in disponibles])
+
+    # ¿Cómo están escritas las etiquetas?
+    estructura = st.radio("¿Cómo están las etiquetas en el archivo?",
+                          ["Una columna por etiqueta (0/1)", "Una sola columna con la etiqueta"],
+                          index=0 if sug["etiquetas"] else 1, horizontal=True)
+    una_columna = estructura.startswith("Una sola")
+    if una_columna:
+        col_etiqueta = st.selectbox("Columna con la **etiqueta** de cada anotación", disponibles)
+        etiquetas = [col_etiqueta]
+        st.caption("Escala: nominal (categorías sin orden). Cada valor distinto de la columna es una etiqueta.")
+    else:
+        etiquetas = st.multiselect("Columnas de **etiquetas** (0/1)", disponibles,
+                                   default=[c for c in sug["etiquetas"] if c in disponibles])
 
     # ---- Paso C: comprobar y preparar la tabla
     # La «firma» recoge el archivo y las elecciones. Si cambian, hay que volver a pulsar el botón.
-    firma = (nombre, len(contenido), col_item, col_anot, col_no_clara, tuple(etiquetas))
+    firma = (nombre, len(contenido), col_item, col_anot, col_no_clara, una_columna, tuple(etiquetas))
     if st.button("Comprobar y preparar los datos", type="primary"):
         try:
-            st.session_state["ingesta"] = (firma, preparar_tabla(df, col_item, col_anot, etiquetas, col_no_clara))
+            if una_columna:
+                tabla = preparar_tabla_una_columna(df, col_item, col_anot, etiquetas[0], col_no_clara)
+            else:
+                tabla = preparar_tabla(df, col_item, col_anot, etiquetas, col_no_clara)
+            st.session_state["ingesta"] = (firma, tabla)
         except ErrorCarga as e:
             st.session_state.pop("ingesta", None)
             st.error(str(e))

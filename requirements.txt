@@ -3,3 +3,5 @@ pandas
 numpy
 altair
 google-genai
+krippendorff
+nltk

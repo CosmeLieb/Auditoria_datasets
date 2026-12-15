@@ -1,12 +1,15 @@
 """Página principal del auditor (versión 4). Las secciones se ejecutan de arriba abajo:
-1. Carga de los datos  ->  2. Visualizaciones  ->  3. Indicadores y alertas  ->  4. Asesor con IA
+1. Carga de los datos  ->  2. Visualizaciones  ->  3. Alfa de Krippendorff  ->  4. Indicadores y alertas
+->  5. Asesor con IA
 """
 import pandas as pd
 import streamlit as st
 
+from alfa import calcular_alfas, interpretar
 from asesor import MODELO_POR_DEFECTO, cargar_fragmentos, construir_prompt, consultar_gemini, recuperar
 from auditoria import calcular_indicadores, cargar_guias, evaluar_reglas, indicadores_no_claras
-from graficas import (MAX_ETIQUETAS_APILADAS, concentracion_trabajo, grafico_concentracion, anotaciones_por_anotador, grafico_anotaciones_por_anotador,
+from graficas import (MAX_ETIQUETAS_APILADAS, anotaciones_por_anotador, concentracion_trabajo,
+                      grafico_alfa_por_etiqueta, grafico_anotaciones_por_anotador, grafico_concentracion,
                       grafico_etiquetas_juntas, grafico_multietiqueta, grafico_no_claras,
                       etiquetas_juntas, multietiqueta_por_anotador, no_claras_por_anotador,
                       parejas_mas_frecuentes)
@@ -155,8 +158,101 @@ if veces is not None:
     st.caption("Las 10 parejas más frecuentes según la medida elegida:")
     st.dataframe(parejas_mas_frecuentes(veces, coincidencia, por="pct" if en_pct else "veces"), hide_index=True)
 
+# ---------------------------------------------------------------- 3. Alfa de Krippendorff
+st.header("3. Acuerdo entre anotadores: alfa de Krippendorff")
+st.caption("Calculado con las librerías krippendorff y NLTK. Escala nominal.")
+
+
+@st.cache_data(show_spinner="Calculando el alfa de Krippendorff…")
+def calcular_alfa(tabla, etiquetas, forzar):
+    return calcular_alfas(tabla, list(etiquetas), forzar_una_etiqueta=forzar)
+
+
+def texto_alfa(valor):
+    """0.2134 -> «0,213»; None -> «—»."""
+    return "—" if valor is None else f"{valor:.3f}".replace(".", ",")
+
+
+def num(n):
+    """12345 -> «12.345» (separador de miles español)."""
+    return f"{n:,}".replace(",", ".")
+
+
+res_alfa = calcular_alfa(tabla, tuple(etiquetas), False)
+
+# Si los datos son multietiqueta, se puede forzar el caso de una sola etiqueta
+if res_alfa["multietiqueta"]:
+    n_varias = int((tabla[etiquetas].sum(axis=1) >= 2).sum())
+    pct_varias = f"{n_varias / len(tabla) * 100:.1f}".replace(".", ",")
+    st.info(f"Datos detectados: **multietiqueta** ({num(n_varias)} anotaciones con dos o más etiquetas, "
+            f"el {pct_varias} % del total).")
+    if st.checkbox("Tratar los datos como «una etiqueta por anotación» (se apartan las anotaciones con varias)",
+                   help="Útil si el dataset es de una sola etiqueta y las filas con varias son errores."):
+        res_alfa = calcular_alfa(tabla, tuple(etiquetas), True)
+else:
+    st.info("Datos detectados: **una etiqueta por anotación**.")
+
+# Qué datos han entrado en el cálculo
+inf = res_alfa["informe"]
+c1, c2, c3 = st.columns(3)
+c1.metric("Ítems usados", num(inf["items_usados"]),
+          help="Ítems con al menos 2 anotaciones válidas.")
+c2.metric("Anotaciones usadas", num(inf["anotaciones_usadas"]))
+c3.metric("Ítems apartados (una sola anotación)", num(inf["items_una_sola_anotacion"]))
+apartadas = [f"{num(inf.get('no_claras', 0))} «no claras»", f"{num(inf['sin_etiqueta'])} sin ninguna etiqueta"]
+if "con_varias_apartadas" in inf:
+    apartadas.append(f"{num(inf['con_varias_apartadas'])} con varias etiquetas")
+st.caption("Anotaciones apartadas antes del cálculo: " + ", ".join(apartadas)
+           + ". El alfa solo describe los ítems con dos o más anotaciones.")
+
+if inf["items_usados"] == 0:
+    st.warning("No hay ítems con dos o más anotaciones válidas: el alfa no se puede calcular.")
+elif not res_alfa["multietiqueta"]:
+    st.metric("Alfa de Krippendorff (nominal)", texto_alfa(res_alfa["nominal"]))
+    st.write(interpretar(res_alfa["nominal"]))
+    ind["alfa_nominal"] = res_alfa["nominal"]
+else:
+    # Opción B: un alfa global con tres distancias entre conjuntos
+    st.subheader("Alfa global con distancias entre conjuntos")
+    conj = res_alfa["conjuntos"]
+    st.dataframe(pd.DataFrame([{"Distancia": d, "Alfa": texto_alfa(v), "Lectura orientativa": interpretar(v)}
+                               for d, v in conj.items()]), hide_index=True)
+    st.caption("Los tres valores no se comparan entre sí como si fueran la misma medida: cada distancia "
+               "entiende el desacuerdo de una forma. Indica siempre la distancia junto al valor. "
+               "Los umbrales de Krippendorff se propusieron para el caso clásico: aquí son solo orientativos.")
+    for d, v in conj.items():
+        ind[f"alfa_{d.lower()}"] = v
+    with st.expander("¿Qué mide cada distancia?"):
+        st.markdown("""
+Las tres van de **0** (las dos anotaciones son idénticas) a **1** (diferencia máxima).
+
+- **Hamming**: proporción de etiquetas en las que los dos anotadores difieren, sobre el total de etiquetas.
+  Cuenta como acuerdo tanto marcar los dos una etiqueta como no marcarla ninguno. Es el resumen global
+  de los alfas por etiqueta de abajo.
+- **Jaccard**: 1 − (etiquetas compartidas ÷ etiquetas distintas entre los dos). Solo mira lo que sí se marca.
+- **MASI** (Passonneau, 2006): Jaccard multiplicado por un peso según la relación entre los conjuntos
+  (iguales, uno dentro del otro, solapamiento parcial, nada en común). Castiga menos tener una etiqueta
+  de más que tener etiquetas distintas. Es la más usada en anotación de emociones.
+
+**Lectura del alfa** (Krippendorff): 1 = acuerdo perfecto; 0 = acuerdo como el del azar;
+negativo = desacuerdo sistemático. ≥ 0,800 fiabilidad aceptable; 0,667–0,800 solo conclusiones provisionales.
+""")
+
+    # Opción A: un alfa por etiqueta
+    st.subheader("Alfa por etiqueta")
+    st.caption("Para cada etiqueta: ¿coinciden los anotadores en si está presente o no? "
+               "Las líneas discontinuas marcan 0,667 y 0,800.")
+    por_et = res_alfa["por_etiqueta"]
+    st.altair_chart(grafico_alfa_por_etiqueta(por_et))
+    no_calc = por_et.loc[por_et["alfa"].isna(), "etiqueta"].tolist()
+    if no_calc:
+        st.caption("No calculable (sin variación en los ítems usados): " + ", ".join(no_calc))
+    with st.expander("Ver los datos en tabla"):
+        st.dataframe(por_et.assign(lectura=por_et["alfa"].map(lambda v: interpretar(None if pd.isna(v) else v)))
+                     .round({"alfa": 3}), hide_index=True)
+
 # ---------------------------------------------------------------- 3. Indicadores y alertas
-st.header("3. Indicadores y alertas")
+st.header("4. Indicadores y alertas")
 guias = cargar_guias()
 st.caption(guias["_aviso"])
 resultado = pd.DataFrame(evaluar_reglas(ind, guias["reglas"]))
@@ -174,7 +270,7 @@ for _, r in resultado[resultado["estado"] == "alerta"].iterrows():
         st.write(f"**Fuente:** {r['fuente']}" + ("" if r["verificada"] else "  _(sin verificar)_"))
 
 # ---------------------------------------------------------------- 4. Asesor con IA
-st.header("4. Recomendaciones con IA")
+st.header("5. Recomendaciones con IA")
 alertas = [r.to_dict() for _, r in resultado[resultado["estado"] == "alerta"].iterrows()]
 fragmentos = recuperar(alertas, cargar_fragmentos())
 with st.expander("Fragmentos de las guías que se enviarán al modelo"):
